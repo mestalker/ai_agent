@@ -15,14 +15,14 @@ function buildReminderMessage(notifications) {
 
 async function notifyAdmins() {
   try {
-    const notificationsText = await sqlMcp.notifyAdminPayments();
-    if (!notificationsText || notificationsText.trim().length === 0) {
+    const notificationsText = await mcpClient.callTool('SQL','notifyAdminPayments', {});
+    if (!notificationsText || String(notificationsText).trim().length === 0) {
       logger.info('Cron: No upcoming payments');
       return;
     }
 
     const admins = getAdminEmails();
-    const message = buildReminderMessage(notificationsText.split('\n'));
+    const message = buildReminderMessage(String(notificationsText).split('\n'));
 
     if (!admins.length) {
       logger.warn('Cron: ADMIN_EMAILS not configured; logging reminder only');
@@ -35,8 +35,8 @@ async function notifyAdmins() {
     const subject = 'Salary reminder: payments due or overdue';
     const body = `${message}\n\nActions:\n- Reply with \"generate salary report\"\n- Reply with \"mark as paid <ID>\"`;
 
-    // Draft email via Gmail MCP
-    await gmailMcp.draftEmail({ to, subject, contextText: body, instructions: 'Salary reminders' });
+    // Draft email via Gmail MCP (IPC)
+    await mcpClient.callTool('GMAIL','draftEmail',{ to, subject, contextText: body, instructions: 'Salary reminders' });
 
     logger.info(`Cron: Created salary reminder draft to ${to}`);
   } catch (err) {
