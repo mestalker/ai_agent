@@ -73,9 +73,9 @@ function getFriendlyErrorMessage(context, error) {
 // ============ PAYMENT HANDLER (using MCP SQL + Gmail MCP) ============
 async function handlePayments(userMsg) {
   try {
-    // Get formatted notifications from SQL MCP
-    const notifications = await sqlMcp.notifyAdminPayments();
-    if (!notifications || notifications.length === 0) return 'No upcoming or overdue payments.';
+    // Get formatted notifications from SQL MCP via IPC
+    const notifications = await mcpClient.callTool('SQL','notifyAdminPayments', {});
+    if (!notifications || String(notifications).trim().length === 0) return 'No upcoming or overdue payments.';
 
     // If the user asked to notify, draft an email via Gmail MCP
     if (/notify|email|send|draft/.test((userMsg || '').toLowerCase())) {
@@ -84,7 +84,7 @@ async function handlePayments(userMsg) {
       const subject = 'Automated payment notifications';
       const body = Array.isArray(notifications) ? notifications.join('\n') : String(notifications);
       if (to) {
-        await gmailMcp.draftEmail({ to, subject, contextText: body });
+        await mcpClient.callTool('GMAIL','draftEmail', { to, subject, contextText: body });
         return `Drafted notification email to ${to}`;
       }
       return body;
