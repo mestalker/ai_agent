@@ -7,11 +7,7 @@ const {
 } = require('../../utils/chatUtils');
 const { PROMPT_TEMPLATES } = require('../../utils/prompts');
 const templates = require('../../utils/responseTemplates');
-const { fetchKoziWebsiteContext } = require('../../utils/fetchKoziWebsite');
-const gmailMcp = require('../../../mcp/gmail/tools');
-const { handlePayments } = require('../payment.service');
-const sqlMcp = require('../../../mcp/sql/tools');
-const websiteMcp = require('../../../mcp/website/tools');
+const mcpClient = require('../../../mcp/client');
 
 const gmail = null;
 const MAX_WEBSITE_CONTEXT_CHARS = 50000;
@@ -70,8 +66,35 @@ function getFriendlyErrorMessage(context, error) {
     database: "I couldn't access the database at the moment. This might be because:\n• Connection timeout\n• Invalid query parameters\n• Table doesn't exist\n\n✅ **Suggested Action:** Please check your query and try again.",
     payment: "I encountered an issue with the payment system. Let me help you:\n• Try asking 'show me payment summary'\n• Or 'list upcoming payments'\n• Or 'mark payment [ID] as paid'\n\n✅ **Suggested Action:** Please try one of the above commands.",
   };
-  
+
   return messages[context] || `I encountered an unexpected error: ${error}\n\n✅ **Suggested Action:** Please try again or contact support if the issue persists.`;
+}
+
+// ============ PAYMENT HANDLER (using MCP SQL + Gmail MCP) ============
+async function handlePayments(userMsg) {
+  try {
+    // Get formatted notifications from SQL MCP via IPC
+    const notifications = await mcpClient.callTool('SQL','notifyAdminPayments', {});
+    if (!notifications || String(notifications).trim().length === 0) return 'No upcoming or overdue payments.';
+
+    // If the user asked to notify, draft an email via Gmail MCP
+    if (/notify|email|send|draft/.test((userMsg || '').toLowerCase())) {
+      const admins = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim()).filter(Boolean);
+      const to = admins[0] || undefined;
+      const subject = 'Automated payment notifications';
+      const body = Array.isArray(notifications) ? notifications.join('\n') : String(notifications);
+      if (to) {
+        await mcpClient.callTool('GMAIL','draftEmail', { to, subject, contextText: body });
+        return `Drafted notification email to ${to}`;
+      }
+      return body;
+    }
+
+    return Array.isArray(notifications) ? notifications.join('\n') : String(notifications);
+  } catch (err) {
+    console.error('[PAYMENT] Error:', err);
+    return getFriendlyErrorMessage('payment', err.message);
+  }
 }
 
 // ============ PAYMENT HANDLER ============
@@ -83,16 +106,11 @@ async function handleGmail(userMsg) {
   try {
     const text = userMsg.toLowerCase();
     if (/send|draft/.test(text)) {
-      const draft = await gmailMcp.draftEmail({
-        to: undefined,
-        subject: 'Regarding your request',
-        contextText: userMsg,
-        instructions: ''
-      });
+      const draft = await mcpClient.callTool('GMAIL','draftEmail',{ to: undefined, subject: 'Regarding your request', contextText: userMsg, instructions: '' });
       return draft;
     }
-    const emails = await gmailMcp.listEmails({ days: 7, isUnread: /unread/.test(text) });
-    const summary = await gmailMcp.summarizeEmails(emails);
+    const emails = await mcpClient.callTool('GMAIL','listEmails',{ days: 7, isUnread: /unread/.test(text) });
+    const summary = await mcpClient.callTool('GMAIL','summarizeEmails',{ messages: emails });
     return summary;
   } catch (err) {
     console.error('[EMAIL] Error:', err);
@@ -103,7 +121,9 @@ async function handleGmail(userMsg) {
 // ============ DATABASE HANDLER ============
 async function handleDb(userMsg) {
   try {
-    return await sqlMcp.naturalQuery(userMsg);
+    const resp = await mcpClient.callTool('SQL','queryRaw',{ sql: userMsg });
+    // If the SQL server supports naturalQuery via tools, it may return formatted text
+    return resp;
   } catch (err) {
     console.error('[DB] Handler error:', err);
     return getFriendlyErrorMessage('database', err.message);
@@ -113,12 +133,22 @@ async function handleDb(userMsg) {
 // ============ OPENAI CHAT HANDLER ============
 async function handleOpenAIChat(session, latestMessage, isFirstUserMessage, res) {
   const sessionId = session.id;
-  const answer = await websiteMcp.answerWithWebsite(latestMessage);
-  await streamText(res, answer);
-  await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: answer } });
-  res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-  res.end();
-  return;
+  try {
+    const answer = await mcpClient.callTool('WEB','answerWithWebsite',{ question: latestMessage });
+    await streamText(res, answer);
+    await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: answer } });
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+    return;
+  } catch (err) {
+    console.error('[WEB] error:', err);
+    const fallback = 'Sorry, I could not fetch website context right now.';
+    await streamText(res, fallback);
+    await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: fallback } });
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+    return;
+  }
 
   // Generate title for new sessions
   if (isFirstUserMessage && (!session.title || session.title === 'New Chat' || session.title === 'Admin Assistant')) {

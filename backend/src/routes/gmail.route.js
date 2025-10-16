@@ -1,8 +1,7 @@
 const { Router } = require('express');
-const { GmailAgentService } = require('../services/gmail.service');
+const mcpClient = require('../../mcp/client');
 
 const router = Router();
-const gmailService = new GmailAgentService();
 
 /**
  * @openapi
@@ -19,37 +18,47 @@ const gmailService = new GmailAgentService();
  *           schema:
  *             type: object
  *             properties:
+ *               tool:
+ *                 type: string
+ *                 example: "listEmails|summarizeEmails|draftEmail|draftAndSendEmail"
+ *               args:
+ *                 type: object
  *               input:
  *                 type: string
  *                 example: "Show me unread emails about invoices"
  *     responses:
  *       200:
  *         description: Agent execution result
- *       401:
- *         description: Unauthorized (missing/invalid token)
- *       403:
- *         description: Forbidden (only admins allowed)
+ *       400:
+ *         description: Bad request
  */
-router.post("/agent", (req, res) => {
-  const { input } = req.body;
-  
-  if (!input || typeof input !== 'string') {
-    return res.status(400).json({
-      success: false,
-      error: "Input is required and must be a string"
-    });
-  }
+router.post('/agent', async (req, res) => {
+  try {
+    const { tool, args, input } = req.body || {};
 
-  gmailService.invoke(input)
-    .then(result => res.json(result))
-    .catch(error => {
-      console.error('Gmail agent error:', error);
-      res.status(500).json({
-        success: false,
-        error: "Internal server error",
-        message: error.message
-      });
-    });
+    // If explicit tool provided, call it
+    if (tool) {
+      const result = await mcpClient.callTool('GMAIL', tool, args || {});
+      return res.json({ success: true, result });
+    }
+
+    // Best-effort routing based on input
+    if (!input || typeof input !== 'string') return res.status(400).json({ success: false, error: 'input|string required' });
+    const text = input.toLowerCase();
+
+    if (/draft|send/.test(text)) {
+      const draft = await mcpClient.callTool('GMAIL','draftEmail',{ to: undefined, subject: 'Draft', contextText: input });
+      return res.json({ success: true, result: draft });
+    }
+
+    // Default: list then summarize
+    const emails = await mcpClient.callTool('GMAIL','listEmails',{ days: 7, isUnread: /unread/.test(text) });
+    const summary = await mcpClient.callTool('GMAIL','summarizeEmails',{ messages: emails });
+    return res.json({ success: true, result: summary });
+  } catch (err) {
+    console.error('Gmail agent error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 module.exports = router;

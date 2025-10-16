@@ -1,48 +1,28 @@
 const cron = require('node-cron');
-const { GmailAgentService } = require('../services/gmail.service');
-const { listUpcomingPayments, getSummary } = require('../services/payment.service');
 const logger = require('./logger');
-
-const gmail = new GmailAgentService();
+const mcpClient = require('../../mcp/client');
 
 function getAdminEmails() {
   const raw = process.env.ADMIN_EMAILS || '';
   return raw.split(',').map((e) => e.trim()).filter(Boolean);
 }
 
-function buildReminderMessage(upcoming, summary) {
-  const lines = upcoming.map((p) => {
-    const date = new Date(p.dueDate).toISOString().slice(0, 10);
-    const who =
-      p.jobseeker?.user
-        ? `${p.jobseeker.user.firstName} ${p.jobseeker.user.lastName}`
-        : `JobSeeker#${p.jobSeekerId}`;
-    return `• ${date} — ${who} — ${p.amount}`;
-  });
-
-  return [
-    'Reminder: Salaries due in 2 days',
-    '',
-    'Upcoming Payments:',
-    ...lines,
-    '',
-    `Summary: dueSoon=${summary.dueSoon}, overdue=${summary.overdue}, paidThisMonth=${summary.paidThisMonth}`,
-    '',
-    'Suggested next step: Generate a salary payment report or mark items as paid.',
-  ].join('\n');
+function buildReminderMessage(notifications) {
+  if (!notifications || notifications.length === 0) return '';
+  const lines = notifications.map((line) => `• ${line}`);
+  return ['Reminder: Salaries due or overdue', '', 'Notifications:', ...lines].join('\n');
 }
 
 async function notifyAdmins() {
   try {
-    const upcoming = await listUpcomingPayments(2);
-    if (!upcoming.length) {
-      logger.info('Cron: No upcoming payments in 2 days');
+    const notificationsText = await mcpClient.callTool('SQL','notifyAdminPayments', {});
+    if (!notificationsText || String(notificationsText).trim().length === 0) {
+      logger.info('Cron: No upcoming payments');
       return;
     }
 
-    const summary = await getSummary();
-    const message = buildReminderMessage(upcoming, summary);
     const admins = getAdminEmails();
+    const message = buildReminderMessage(String(notificationsText).split('\n'));
 
     if (!admins.length) {
       logger.warn('Cron: ADMIN_EMAILS not configured; logging reminder only');
@@ -52,11 +32,11 @@ async function notifyAdmins() {
 
     const to = admins[0];
     const ccList = admins.slice(1).join(', ');
-    const subject = 'Salary reminder: payments due in 2 days';
-    const body = `${message}\n\nActions:\n- Reply with "generate salary report"\n- Reply with "mark as paid <ID>"`;
+    const subject = 'Salary reminder: payments due or overdue';
+    const body = `${message}\n\nActions:\n- Reply with \"generate salary report\"\n- Reply with \"mark as paid <ID>\"`;
 
-    const input = `Create draft to ${to}${ccList ? ` cc ${ccList}` : ''} with subject "${subject}" and body: ${body}`;
-    await gmail.invoke(input);
+    // Draft email via Gmail MCP (IPC)
+    await mcpClient.callTool('GMAIL','draftEmail',{ to, subject, contextText: body, instructions: 'Salary reminders' });
 
     logger.info(`Cron: Created salary reminder draft to ${to}`);
   } catch (err) {
