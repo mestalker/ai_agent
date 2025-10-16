@@ -1,5 +1,5 @@
 const { Router } = require('express');
-const gmailMcp = require('../../mcp/gmail/tools');
+const mcpClient = require('../../mcp/client');
 
 const router = Router();
 
