@@ -133,12 +133,22 @@ async function handleDb(userMsg) {
 // ============ OPENAI CHAT HANDLER ============
 async function handleOpenAIChat(session, latestMessage, isFirstUserMessage, res) {
   const sessionId = session.id;
-  const answer = await websiteMcp.answerWithWebsite(latestMessage);
-  await streamText(res, answer);
-  await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: answer } });
-  res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-  res.end();
-  return;
+  try {
+    const answer = await mcpClient.callTool('WEB','answerWithWebsite',{ question: latestMessage });
+    await streamText(res, answer);
+    await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: answer } });
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+    return;
+  } catch (err) {
+    console.error('[WEB] error:', err);
+    const fallback = 'Sorry, I could not fetch website context right now.';
+    await streamText(res, fallback);
+    await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: fallback } });
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+    return;
+  }
 
   // Generate title for new sessions
   if (isFirstUserMessage && (!session.title || session.title === 'New Chat' || session.title === 'Admin Assistant')) {
