@@ -69,8 +69,35 @@ function getFriendlyErrorMessage(context, error) {
     database: "I couldn't access the database at the moment. This might be because:\n• Connection timeout\n• Invalid query parameters\n• Table doesn't exist\n\n✅ **Suggested Action:** Please check your query and try again.",
     payment: "I encountered an issue with the payment system. Let me help you:\n• Try asking 'show me payment summary'\n• Or 'list upcoming payments'\n• Or 'mark payment [ID] as paid'\n\n✅ **Suggested Action:** Please try one of the above commands.",
   };
-  
+
   return messages[context] || `I encountered an unexpected error: ${error}\n\n✅ **Suggested Action:** Please try again or contact support if the issue persists.`;
+}
+
+// ============ PAYMENT HANDLER (using MCP SQL + Gmail MCP) ============
+async function handlePayments(userMsg) {
+  try {
+    // Get formatted notifications from SQL MCP
+    const notifications = await sqlMcp.notifyAdminPayments();
+    if (!notifications || notifications.length === 0) return 'No upcoming or overdue payments.';
+
+    // If the user asked to notify, draft an email via Gmail MCP
+    if (/notify|email|send|draft/.test((userMsg || '').toLowerCase())) {
+      const admins = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim()).filter(Boolean);
+      const to = admins[0] || undefined;
+      const subject = 'Automated payment notifications';
+      const body = Array.isArray(notifications) ? notifications.join('\n') : String(notifications);
+      if (to) {
+        await gmailMcp.draftEmail({ to, subject, contextText: body });
+        return `Drafted notification email to ${to}`;
+      }
+      return body;
+    }
+
+    return Array.isArray(notifications) ? notifications.join('\n') : String(notifications);
+  } catch (err) {
+    console.error('[PAYMENT] Error:', err);
+    return getFriendlyErrorMessage('payment', err.message);
+  }
 }
 
 // ============ PAYMENT HANDLER ============
