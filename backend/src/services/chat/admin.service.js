@@ -7,9 +7,7 @@ const {
 } = require('../../utils/chatUtils');
 const { PROMPT_TEMPLATES } = require('../../utils/prompts');
 const templates = require('../../utils/responseTemplates');
-const gmailMcp = require('../../../mcp/gmail/tools');
-const sqlMcp = require('../../../mcp/sql/tools');
-const websiteMcp = require('../../../mcp/website/tools');
+const mcpClient = require('../../../mcp/client');
 
 const gmail = null;
 const MAX_WEBSITE_CONTEXT_CHARS = 50000;
@@ -528,7 +526,7 @@ async function deleteAllChatSessions(req, res) {
     if (!users_id) return res.status(400).json({ error: 'users_id required' });
 
     const numericUserId = Number(users_id);
-    console.log(`🗑️ Deleting all chat sessions for user: ${numericUserId}`);
+    console.log(`����️ Deleting all chat sessions for user: ${numericUserId}`);
 
     const result = await prisma.$transaction(async (tx) => {
       const userSessions = await tx.chatsession.findMany({
