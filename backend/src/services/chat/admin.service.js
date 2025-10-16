@@ -19,80 +19,12 @@ const MAX_WEBSITE_CONTEXT_CHARS = 50000;
 // ============ ENHANCED LLM-BASED INTENT DETECTION ============
 async function detectQueryIntent(text) {
   try {
-    const llm = new ChatOpenAI({
-      modelName: process.env.OPENAI_CHAT_MODEL || 'gpt-4o',
-      temperature: 0,
-      openAIApiKey: process.env.OPENAI_API_KEY,
-      maxTokens: 300,
-    });
-
-    const prompt = `You are an intelligent admin assistant router. Analyze this query and determine the PRIMARY intent:
-
-User Query: "${text}"
-
-Intent Categories:
-1. PAYMENT - Anything related to:
-   - Salaries, payments, payroll
-   - Mark as paid, payment status
-   - Payment reports, due dates
-   - Financial transactions
-
-2. EMAIL - Anything related to:
-   - Send/draft emails
-   - Read/search/list emails
-   - Gmail, inbox, messages
-   - Email summaries, replies
-   - Latest emails, recent messages
-   - Unread emails, specific senders
-
-3. DATABASE - Anything related to:
-   - Filter/search jobseekers, employers, jobs
-   - Count/statistics (how many, total)
-   - Location/skills queries
-   - Registration data
-   - Past X days/weeks/months queries
-
-4. GENERAL - Everything else including:
-   - Greetings (hello, hi, hey, good morning)
-   - General questions about Kozi platform
-   - Core values, mission, features
-   - "What is Kozi", "Tell me about Kozi"
-   - How Kozi works
-   - Platform information
-   - Help requests
-   - Casual conversation
-
-CRITICAL Rules:
-- Greetings → GENERAL
-- Questions about Kozi platform itself → GENERAL
-- "Core values", "mission", "about Kozi" → GENERAL
-- Payment queries → PAYMENT
-- Email queries → EMAIL
-- Database statistics → DATABASE
-
-Respond with ONLY ONE WORD: PAYMENT, EMAIL, DATABASE, or GENERAL
-
-Examples:
-- "hello" -> GENERAL
-- "what are the core values of kozi" -> GENERAL
-- "tell me about kozi" -> GENERAL
-- "how does kozi work" -> GENERAL
-- "show me my latest emails" -> EMAIL
-- "how many workers registered" -> DATABASE
-- "payment summary" -> PAYMENT`;
-
-    const response = await llm.invoke(prompt);
-    const intent = (response.content || '').trim().toUpperCase();
-    
-    console.log(`[INTENT] "${text.substring(0, 60)}..." -> ${intent}`);
-    return intent;
-  } catch (err) {
-    console.error('[INTENT] Detection failed:', err);
-    // Enhanced fallback with better pattern matching
-    const t = text.toLowerCase();
+    const t = (text || '').toLowerCase();
     if (/(email|inbox|message|gmail|mail|send|draft|unread|latest.*email|check.*email)/i.test(t)) return 'EMAIL';
     if (/(salary|salaries|payment|payroll|mark.*paid|due|overdue|anything.*payment)/i.test(t)) return 'PAYMENT';
     if (/(filter|search|jobseeker|job seeker|worker|workers|employer|job|register|location|skill|how many|count|total|past.*days?|this month|last week|posted)/i.test(t)) return 'DATABASE';
+    return 'GENERAL';
+  } catch (err) {
     return 'GENERAL';
   }
 }
