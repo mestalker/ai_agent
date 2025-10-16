@@ -7,7 +7,6 @@ const {
 } = require('../../utils/chatUtils');
 const { PROMPT_TEMPLATES } = require('../../utils/prompts');
 const templates = require('../../utils/responseTemplates');
-const { fetchKoziWebsiteContext } = require('../../utils/fetchKoziWebsite');
 const gmailMcp = require('../../../mcp/gmail/tools');
 const sqlMcp = require('../../../mcp/sql/tools');
 const websiteMcp = require('../../../mcp/website/tools');
