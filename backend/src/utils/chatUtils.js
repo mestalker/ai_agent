@@ -5,12 +5,14 @@ const { PROMPT_TEMPLATES } = require('./prompts');
 
 dotenv.config();
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-if (!OPENAI_API_KEY) throw new Error('Missing OPENAI_API_KEY');
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
+if (!OPENAI_API_KEY) {
+  console.warn('OPENAI_API_KEY not set — OpenAI features will be disabled in development.');
+}
 
-const openai = new OpenAI({ apiKey: OPENAI_API_KEY });
+const openai = OPENAI_API_KEY ? new OpenAI({ apiKey: OPENAI_API_KEY }) : null;
 const prisma = new PrismaClient();
-const titleModel = new OpenAI({ apiKey: OPENAI_API_KEY });
+const titleModel = OPENAI_API_KEY ? new OpenAI({ apiKey: OPENAI_API_KEY }) : null;
 
 function normalizeVector(vec) {
   const mag = Math.sqrt(vec.reduce((sum, x) => sum + x * x, 0));
