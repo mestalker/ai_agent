@@ -37,8 +37,8 @@ router.post('/agent', async (req, res) => {
     const { tool, args, input } = req.body || {};
 
     // If explicit tool provided, call it
-    if (tool && typeof gmailMcp[tool] === 'function') {
-      const result = await gmailMcp[tool](args || {});
+    if (tool) {
+      const result = await mcpClient.callTool('GMAIL', tool, args || {});
       return res.json({ success: true, result });
     }
 
@@ -47,13 +47,13 @@ router.post('/agent', async (req, res) => {
     const text = input.toLowerCase();
 
     if (/draft|send/.test(text)) {
-      const draft = await gmailMcp.draftEmail({ to: undefined, subject: 'Draft', contextText: input });
+      const draft = await mcpClient.callTool('GMAIL','draftEmail',{ to: undefined, subject: 'Draft', contextText: input });
       return res.json({ success: true, result: draft });
     }
 
     // Default: list then summarize
-    const emails = await gmailMcp.listEmails({ days: 7, isUnread: /unread/.test(text) });
-    const summary = await gmailMcp.summarizeEmails(emails);
+    const emails = await mcpClient.callTool('GMAIL','listEmails',{ days: 7, isUnread: /unread/.test(text) });
+    const summary = await mcpClient.callTool('GMAIL','summarizeEmails',{ messages: emails });
     return res.json({ success: true, result: summary });
   } catch (err) {
     console.error('Gmail agent error:', err);
