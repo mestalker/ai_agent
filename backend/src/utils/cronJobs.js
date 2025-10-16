@@ -1,7 +1,6 @@
 const cron = require('node-cron');
 const logger = require('./logger');
-const gmailMcp = require('../../mcp/gmail/tools');
-const sqlMcp = require('../../mcp/sql/tools');
+const mcpClient = require('../../mcp/client');
 
 function getAdminEmails() {
   const raw = process.env.ADMIN_EMAILS || '';
