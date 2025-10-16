@@ -121,7 +121,9 @@ async function handleGmail(userMsg) {
 // ============ DATABASE HANDLER ============
 async function handleDb(userMsg) {
   try {
-    return await sqlMcp.naturalQuery(userMsg);
+    const resp = await mcpClient.callTool('SQL','queryRaw',{ sql: userMsg });
+    // If the SQL server supports naturalQuery via tools, it may return formatted text
+    return resp;
   } catch (err) {
     console.error('[DB] Handler error:', err);
     return getFriendlyErrorMessage('database', err.message);
