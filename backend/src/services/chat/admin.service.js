@@ -8,94 +8,23 @@ const {
 const { PROMPT_TEMPLATES } = require('../../utils/prompts');
 const templates = require('../../utils/responseTemplates');
 const { fetchKoziWebsiteContext } = require('../../utils/fetchKoziWebsite');
-const { GmailAgentService } = require('../gmail.service');
+const gmailMcp = require('../../../mcp/gmail/tools');
 const { handlePayments } = require('../payment.service');
-const { 
-  getInsights, 
-  intelligentQuery 
-} = require('../adminDb.service');
-const { ChatOpenAI } = require('@langchain/openai');
+const sqlMcp = require('../../../mcp/sql/tools');
+const websiteMcp = require('../../../mcp/website/tools');
 
-const gmail = new GmailAgentService();
+const gmail = null;
 const MAX_WEBSITE_CONTEXT_CHARS = 50000;
 
 // ============ ENHANCED LLM-BASED INTENT DETECTION ============
 async function detectQueryIntent(text) {
   try {
-    const llm = new ChatOpenAI({
-      modelName: process.env.OPENAI_CHAT_MODEL || 'gpt-4o',
-      temperature: 0,
-      openAIApiKey: process.env.OPENAI_API_KEY,
-      maxTokens: 300,
-    });
-
-    const prompt = `You are an intelligent admin assistant router. Analyze this query and determine the PRIMARY intent:
-
-User Query: "${text}"
-
-Intent Categories:
-1. PAYMENT - Anything related to:
-   - Salaries, payments, payroll
-   - Mark as paid, payment status
-   - Payment reports, due dates
-   - Financial transactions
-
-2. EMAIL - Anything related to:
-   - Send/draft emails
-   - Read/search/list emails
-   - Gmail, inbox, messages
-   - Email summaries, replies
-   - Latest emails, recent messages
-   - Unread emails, specific senders
-
-3. DATABASE - Anything related to:
-   - Filter/search jobseekers, employers, jobs
-   - Count/statistics (how many, total)
-   - Location/skills queries
-   - Registration data
-   - Past X days/weeks/months queries
-
-4. GENERAL - Everything else including:
-   - Greetings (hello, hi, hey, good morning)
-   - General questions about Kozi platform
-   - Core values, mission, features
-   - "What is Kozi", "Tell me about Kozi"
-   - How Kozi works
-   - Platform information
-   - Help requests
-   - Casual conversation
-
-CRITICAL Rules:
-- Greetings → GENERAL
-- Questions about Kozi platform itself → GENERAL
-- "Core values", "mission", "about Kozi" → GENERAL
-- Payment queries → PAYMENT
-- Email queries → EMAIL
-- Database statistics → DATABASE
-
-Respond with ONLY ONE WORD: PAYMENT, EMAIL, DATABASE, or GENERAL
-
-Examples:
-- "hello" -> GENERAL
-- "what are the core values of kozi" -> GENERAL
-- "tell me about kozi" -> GENERAL
-- "how does kozi work" -> GENERAL
-- "show me my latest emails" -> EMAIL
-- "how many workers registered" -> DATABASE
-- "payment summary" -> PAYMENT`;
-
-    const response = await llm.invoke(prompt);
-    const intent = (response.content || '').trim().toUpperCase();
-    
-    console.log(`[INTENT] "${text.substring(0, 60)}..." -> ${intent}`);
-    return intent;
-  } catch (err) {
-    console.error('[INTENT] Detection failed:', err);
-    // Enhanced fallback with better pattern matching
-    const t = text.toLowerCase();
+    const t = (text || '').toLowerCase();
     if (/(email|inbox|message|gmail|mail|send|draft|unread|latest.*email|check.*email)/i.test(t)) return 'EMAIL';
     if (/(salary|salaries|payment|payroll|mark.*paid|due|overdue|anything.*payment)/i.test(t)) return 'PAYMENT';
     if (/(filter|search|jobseeker|job seeker|worker|workers|employer|job|register|location|skill|how many|count|total|past.*days?|this month|last week|posted)/i.test(t)) return 'DATABASE';
+    return 'GENERAL';
+  } catch (err) {
     return 'GENERAL';
   }
 }
@@ -152,23 +81,19 @@ function getFriendlyErrorMessage(context, error) {
 // ============ ENHANCED GMAIL HANDLER ============
 async function handleGmail(userMsg) {
   try {
-    console.log('[EMAIL] Processing:', userMsg.substring(0, 100));
-    
-    const res = await gmail.invoke(userMsg);
-    
-    // Check if it's a successful response
-    if (res && res.success && res.output) {
-      console.log('[EMAIL] Success');
-      return res.output;
+    const text = userMsg.toLowerCase();
+    if (/send|draft/.test(text)) {
+      const draft = await gmailMcp.draftEmail({
+        to: undefined,
+        subject: 'Regarding your request',
+        contextText: userMsg,
+        instructions: ''
+      });
+      return draft;
     }
-    
-    // Handle different response formats
-    if (typeof res?.output === 'string') return res.output;
-    if (typeof res === 'string') return res;
-    
-    // If we got here, log for debugging
-    console.log('[EMAIL] Unexpected response format:', typeof res);
-    return JSON.stringify(res, null, 2);
+    const emails = await gmailMcp.listEmails({ days: 7, isUnread: /unread/.test(text) });
+    const summary = await gmailMcp.summarizeEmails(emails);
+    return summary;
   } catch (err) {
     console.error('[EMAIL] Error:', err);
     return getFriendlyErrorMessage('email', err.message);
@@ -178,36 +103,7 @@ async function handleGmail(userMsg) {
 // ============ DATABASE HANDLER ============
 async function handleDb(userMsg) {
   try {
-    console.log('[DB] Processing query:', userMsg);
-    
-    // Use intelligent query routing
-    const result = await intelligentQuery(userMsg);
-    
-    if (!result.success) {
-      console.error('[DB] Query failed:', result.error);
-      return result.friendlyMessage || getFriendlyErrorMessage('database', result.error);
-    }
-    
-    // Check if result has pre-formatted response from LLM
-    if (result.formattedResponse) {
-      console.log('[DB] Using LLM-formatted response');
-      return result.formattedResponse;
-    }
-    
-    // Only show database overview if explicitly requested or if it's a general query
-    const isGeneralQuery = /overview|summary|stats|statistics|dashboard/i.test(userMsg);
-    let insights = null;
-    
-    if (isGeneralQuery && !result.skipOverview) {
-      const i = await getInsights();
-      if (i.success && i.available.length > 0 && !i.showByDefault) {
-        insights = { available: i.available };
-      }
-    }
-    
-    // Fallback formatting if no LLM response
-    const response = await templates.databaseResultsMessage(result, insights);
-    return response;
+    return await sqlMcp.naturalQuery(userMsg);
   } catch (err) {
     console.error('[DB] Handler error:', err);
     return getFriendlyErrorMessage('database', err.message);
@@ -217,47 +113,12 @@ async function handleDb(userMsg) {
 // ============ OPENAI CHAT HANDLER ============
 async function handleOpenAIChat(session, latestMessage, isFirstUserMessage, res) {
   const sessionId = session.id;
-  const isSmallTalk = latestMessage.trim().split(/\s+/).length <= 5;
-  let websiteContext = '';
-  let dbContext = '';
-  let contextSource = 'NO_CONTEXT';
-
-  if (!isSmallTalk) {
-    const [websiteResult, dbResult] = await Promise.allSettled([
-      fetchKoziWebsiteContext(),
-      searchSimilarDocuments(latestMessage, 5),
-    ]);
-
-    if (websiteResult.status === 'fulfilled' && websiteResult.value.length > 1000) {
-      websiteContext = websiteResult.value.length > MAX_WEBSITE_CONTEXT_CHARS
-        ? websiteResult.value.slice(0, MAX_WEBSITE_CONTEXT_CHARS)
-        : websiteResult.value;
-      contextSource = 'WEBSITE';
-    }
-
-    if (dbResult.status === 'fulfilled' && dbResult.value.length > 0) {
-      dbContext = dbResult.value
-        .map((d, i) => `### Document ${i + 1}: ${d.title}\n${d.content}`)
-        .join('\n\n');
-      contextSource = 'DATABASE';
-    }
-  }
-
-  const systemPromptContent =
-    PROMPT_TEMPLATES.admin(websiteContext, dbContext) +
-    `\n\n[Context source = ${contextSource}]` +
-    `\n\nYou are an intelligent admin assistant. Always provide helpful, structured responses with clear next steps.`;
-
-  const previousMessages = await prisma.chatmessage.findMany({
-    where: { sessionId: Number(sessionId) },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  const messages = [
-    { role: 'system', content: systemPromptContent },
-    ...previousMessages.map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: latestMessage },
-  ];
+  const answer = await websiteMcp.answerWithWebsite(latestMessage);
+  await streamText(res, answer);
+  await prisma.chatmessage.create({ data: { sessionId: Number(sessionId), role: 'assistant', content: answer } });
+  res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+  res.end();
+  return;
 
   // Generate title for new sessions
   if (isFirstUserMessage && (!session.title || session.title === 'New Chat' || session.title === 'Admin Assistant')) {
