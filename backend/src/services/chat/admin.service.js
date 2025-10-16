@@ -106,16 +106,11 @@ async function handleGmail(userMsg) {
   try {
     const text = userMsg.toLowerCase();
     if (/send|draft/.test(text)) {
-      const draft = await gmailMcp.draftEmail({
-        to: undefined,
-        subject: 'Regarding your request',
-        contextText: userMsg,
-        instructions: ''
-      });
+      const draft = await mcpClient.callTool('GMAIL','draftEmail',{ to: undefined, subject: 'Regarding your request', contextText: userMsg, instructions: '' });
       return draft;
     }
-    const emails = await gmailMcp.listEmails({ days: 7, isUnread: /unread/.test(text) });
-    const summary = await gmailMcp.summarizeEmails(emails);
+    const emails = await mcpClient.callTool('GMAIL','listEmails',{ days: 7, isUnread: /unread/.test(text) });
+    const summary = await mcpClient.callTool('GMAIL','summarizeEmails',{ messages: emails });
     return summary;
   } catch (err) {
     console.error('[EMAIL] Error:', err);
@@ -526,7 +521,7 @@ async function deleteAllChatSessions(req, res) {
     if (!users_id) return res.status(400).json({ error: 'users_id required' });
 
     const numericUserId = Number(users_id);
-    console.log(`����️ Deleting all chat sessions for user: ${numericUserId}`);
+    console.log(`🗑️ Deleting all chat sessions for user: ${numericUserId}`);
 
     const result = await prisma.$transaction(async (tx) => {
       const userSessions = await tx.chatsession.findMany({
